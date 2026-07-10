@@ -28,8 +28,11 @@ const documentSchema = new mongoose.Schema(
       required: true,
     },
     filePath: {
-      type: String, // local path for Multer stored file
-      required: true,
+      type: String, // local path for Multer stored file (legacy)
+    },
+    fileData: {
+      type: Buffer, // Store the actual PDF binary directly in MongoDB
+      select: false,
     },
     user: {
       type: mongoose.Schema.Types.ObjectId,

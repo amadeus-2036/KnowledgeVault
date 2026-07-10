@@ -1,9 +1,11 @@
 // src/pages/ResourceDetails.jsx
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useState, useEffect } from 'react';
+import api from '../api/axios';
 import { getNoteById } from '../api/notes.api';
 import { getDocumentById } from '../api/documents.api';
-import { ArrowLeft, Clock, Zap, FileText, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Clock, Zap, FileText, ExternalLink, Loader2 } from 'lucide-react';
 import MarkdownRenderer from '../components/ui/MarkdownRenderer';
 import AIActionsPanel from '../components/ui/AIActionsPanel';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -17,6 +19,8 @@ export default function ResourceDetails() {
   const { type, id } = useParams();
   const navigate = useNavigate();
   const isDocument = type === 'document';
+  const [fileUrl, setFileUrl] = useState(null);
+  const [isFileLoading, setIsFileLoading] = useState(false);
 
   const { data: resourceResponse, isLoading, isError } = useQuery({
     queryKey: [isDocument ? 'document' : 'note', id],
@@ -47,12 +51,26 @@ export default function ResourceDetails() {
   const title = isDocument ? resource.name : resource.title;
   const content = isDocument ? resource.extractedText : resource.content;
 
-  const getFileUrl = (filePath) => {
-    if (!filePath) return '';
-    const fileName = filePath.replace(/\\/g, '/').split('/').pop();
-    const baseUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/api$/, '');
-    return `${baseUrl}/uploads/${fileName}`;
-  };
+  useEffect(() => {
+    if (isDocument && resource?.fileType === 'pdf') {
+      setIsFileLoading(true);
+      api.get(`/documents/${resource._id}/file`, { responseType: 'blob' })
+        .then(res => {
+          const url = URL.createObjectURL(res.data);
+          setFileUrl(url);
+        })
+        .catch(err => {
+          console.error('Failed to load document file', err);
+        })
+        .finally(() => {
+          setIsFileLoading(false);
+        });
+    }
+    
+    return () => {
+      if (fileUrl) URL.revokeObjectURL(fileUrl);
+    };
+  }, [isDocument, resource]);
 
   const extractUrlFromNote = (noteContent) => {
     if (!noteContent) return null;
@@ -111,7 +129,17 @@ export default function ResourceDetails() {
 
             <div className="note-content" style={{ maxWidth: '65ch', margin: '0 auto', fontSize: 17, lineHeight: 1.85, color: 'var(--color-text-primary)' }}>
               {isDocument && resource.fileType === 'pdf' ? (
-                <iframe src={getFileUrl(resource.filePath)} width="100%" height="800px" style={{ border: '1px solid var(--color-border)', borderRadius: '12px' }} title="PDF Viewer" />
+                isFileLoading ? (
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 400, color: 'var(--color-text-muted)' }}>
+                    <Loader2 size={24} className="spin" style={{ marginRight: 8 }} /> Loading secure PDF...
+                  </div>
+                ) : fileUrl ? (
+                  <iframe src={fileUrl} width="100%" height="800px" style={{ border: '1px solid var(--color-border)', borderRadius: '12px' }} title="PDF Viewer" />
+                ) : (
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 400, color: 'var(--color-rose)' }}>
+                    Failed to load document file. It may have been lost from ephemeral storage before the MongoDB migration.
+                  </div>
+                )
               ) : isDocument ? (
                 <div style={{ whiteSpace: 'pre-wrap', color: 'var(--color-text-primary)' }}>{content}</div>
               ) : (

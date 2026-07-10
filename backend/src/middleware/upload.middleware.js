@@ -12,21 +12,7 @@ const os = require('os');
 const ApiError = require('../utils/ApiError');
 
 // Configure where and how files are stored
-const storage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    const uploadPath = path.join(process.cwd(), 'uploads');
-    if (!fs.existsSync(uploadPath)) {
-      fs.mkdirSync(uploadPath, { recursive: true });
-    }
-    cb(null, uploadPath);
-  },
-  filename: function (req, file, cb) {
-    // Generate unique filename: userId-timestamp-originalname
-    const uniqueSuffix = `${req.user._id}-${Date.now()}`;
-    const ext = path.extname(file.originalname).toLowerCase();
-    cb(null, `${uniqueSuffix}${ext}`);
-  },
-});
+const storage = multer.memoryStorage(); // Store files in memory so we can save them directly to MongoDB
 
 // Only allow PDF and TXT files based on extension
 const fileFilter = (req, file, cb) => {

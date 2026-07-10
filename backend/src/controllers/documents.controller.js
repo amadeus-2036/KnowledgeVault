@@ -18,15 +18,14 @@ const { generateEmbedding, generateSummary, generateTags } = require('../service
 // In-memory lock to prevent duplicate AI requests
 const deduplicationLock = new Map();
 
-// Extract text from uploaded file
-const extractText = async (filePath, fileType) => {
+// Extract text from uploaded file buffer
+const extractText = async (fileBuffer, fileType) => {
   if (fileType === 'txt') {
-    return fs.readFileSync(filePath, 'utf-8');
+    return fileBuffer.toString('utf-8');
   }
   if (fileType === 'pdf') {
     const pdfParse = require('pdf-parse');
-    const buffer = fs.readFileSync(filePath);
-    const data = await pdfParse(buffer);
+    const data = await pdfParse(fileBuffer);
     return data.text;
   }
   return '';
@@ -84,7 +83,7 @@ const getDocumentById = asyncHandler(async (req, res) => {
 const uploadDocument = asyncHandler(async (req, res) => {
   if (!req.file) throw new ApiError(400, 'No file uploaded');
 
-  const { originalname, filename, path: filePath, size, mimetype } = req.file;
+  const { originalname, size, mimetype, buffer } = req.file;
   const fileType = path.extname(originalname).replace('.', '').toLowerCase();
   const { name, tags: tagIds, repository } = req.body;
 
@@ -93,7 +92,7 @@ const uploadDocument = asyncHandler(async (req, res) => {
     originalName: originalname,
     fileType,
     fileSize: size,
-    filePath,
+    fileData: buffer,
     user: req.user._id,
     tags: tagIds ? (Array.isArray(tagIds) ? tagIds : [tagIds]) : [],
     repository: repository || null,
@@ -107,7 +106,7 @@ const uploadDocument = asyncHandler(async (req, res) => {
   setImmediate(async () => {
     try {
       await Document.findByIdAndUpdate(doc._id, { processingStatus: 'processing' });
-      const extractedText = await extractText(filePath, fileType);
+      const extractedText = await extractText(buffer, fileType);
 
       const embedding = await generateEmbedding(extractedText);
 
@@ -128,11 +127,15 @@ const deleteDocument = asyncHandler(async (req, res) => {
   const doc = await Document.findOneAndDelete({ _id: req.params.id, user: req.user._id });
   if (!doc) throw new ApiError(404, 'Document not found');
 
-  // Delete the actual file from disk
-  try {
-    fs.unlinkSync(doc.filePath);
-  } catch (e) {
-    console.error('File deletion failed:', e.message);
+  // Delete the actual file from disk (legacy support for old documents)
+  if (doc.filePath) {
+    try {
+      if (fs.existsSync(doc.filePath)) {
+        fs.unlinkSync(doc.filePath);
+      }
+    } catch (e) {
+      console.error('File deletion failed:', e.message);
+    }
   }
 
   res.status(200).json(new ApiResponse(200, null, 'Document deleted'));
@@ -217,4 +220,27 @@ const generateDocumentTags = asyncHandler(async (req, res) => {
   }
 });
 
-module.exports = { getDocuments, getDocumentById, uploadDocument, deleteDocument, generateDocumentSummary, generateDocumentTags };
+// GET /api/documents/:id/file
+const getDocumentFile = asyncHandler(async (req, res) => {
+  const doc = await Document.findOne({ _id: req.params.id, user: req.user._id }).select('+fileData');
+  
+  if (!doc) throw new ApiError(404, 'Document not found');
+  
+  // Backward compatibility: If the file was saved to disk before this update
+  if (!doc.fileData && doc.filePath) {
+    if (fs.existsSync(doc.filePath)) {
+      return res.sendFile(path.resolve(doc.filePath));
+    } else {
+      throw new ApiError(404, 'Document file has been lost from ephemeral storage');
+    }
+  }
+  
+  if (!doc.fileData) throw new ApiError(404, 'Document file data not found');
+
+  const mimeType = doc.fileType === 'pdf' ? 'application/pdf' : 'text/plain';
+  res.setHeader('Content-Type', mimeType);
+  res.setHeader('Content-Disposition', `inline; filename="${doc.originalName}"`);
+  res.send(doc.fileData);
+});
+
+module.exports = { getDocuments, getDocumentById, uploadDocument, deleteDocument, generateDocumentSummary, generateDocumentTags, getDocumentFile };
