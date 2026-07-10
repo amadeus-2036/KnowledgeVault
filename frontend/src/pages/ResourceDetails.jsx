@@ -28,29 +28,8 @@ export default function ResourceDetails() {
     retry: 1,
   });
 
-  if (isLoading) {
-    return (
-      <div style={{ padding: '40px', maxWidth: 1200, margin: '0 auto' }}>
-        <Skeleton width={120} height={20} style={{ marginBottom: 30 }} />
-        <Skeleton width="60%" height={40} style={{ marginBottom: 20 }} />
-        <Skeleton width="100%" height={300} />
-      </div>
-    );
-  }
-
-  if (isError || !resourceResponse?.data) {
-    return (
-      <div style={{ padding: '40px', textAlign: 'center' }}>
-        <h2>Resource not found</h2>
-        <button className="btn-primary" onClick={() => navigate(-1)}>Go Back</button>
-      </div>
-    );
-  }
-
-  const resource = resourceResponse.data;
-  const title = isDocument ? resource.name : resource.title;
-  const content = isDocument ? resource.extractedText : resource.content;
-
+  const resource = resourceResponse?.data;
+  
   useEffect(() => {
     if (isDocument && resource?.fileType === 'pdf') {
       setIsFileLoading(true);
@@ -71,6 +50,28 @@ export default function ResourceDetails() {
       if (fileUrl) URL.revokeObjectURL(fileUrl);
     };
   }, [isDocument, resource]);
+
+  if (isLoading) {
+    return (
+      <div style={{ padding: '40px', maxWidth: 1200, margin: '0 auto' }}>
+        <Skeleton width={120} height={20} style={{ marginBottom: 30 }} />
+        <Skeleton width="60%" height={40} style={{ marginBottom: 20 }} />
+        <Skeleton width="100%" height={300} />
+      </div>
+    );
+  }
+
+  if (isError || !resource) {
+    return (
+      <div style={{ padding: '40px', textAlign: 'center' }}>
+        <h2>Resource not found</h2>
+        <button className="btn-primary" onClick={() => navigate(-1)}>Go Back</button>
+      </div>
+    );
+  }
+
+  const title = isDocument ? resource.name : resource.title;
+  const content = isDocument ? resource.extractedText : resource.content;
 
   const extractUrlFromNote = (noteContent) => {
     if (!noteContent) return null;
