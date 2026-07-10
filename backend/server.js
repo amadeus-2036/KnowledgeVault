@@ -55,8 +55,7 @@ app.use(express.urlencoded({ extended: true }));
 
 
 // ─── Static file serving (uploaded files) ───────────────────────────────────
-const os = require('os');
-const uploadPath = path.join(os.tmpdir(), 'knowledge-vault-uploads');
+const uploadPath = path.join(process.cwd(), 'uploads');
 app.use('/uploads', express.static(uploadPath));
 
 // ─── Health Check ────────────────────────────────────────────────────────────
