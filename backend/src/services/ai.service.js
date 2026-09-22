@@ -4,32 +4,63 @@
 // - Service layer separates AI logic from HTTP controllers
 // - generateEmbedding returns a 768-dim vector used for semantic search
 // - generateSummary and generateTags use the generative model (not embedding)
-// - Context truncation (first 3000 chars) prevents hitting token limits for large docs
+// - Context truncation (first 8000 chars) prevents hitting token limits for large docs
+//
+// NOTE on embedding implementation:
+// The @google/generative-ai SDK v0.24 does not correctly handle AQ. format API keys
+// for the embedContent endpoint. We use direct HTTPS calls for embeddings instead,
+// which are confirmed working. The generative model (for summaries/tags/Q&A) continues
+// to use the SDK since that path works fine.
 
+const https = require('https');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-
-// Embedding model: converts text → dense vector
-// Used for semantic similarity search
-const embeddingModel = genAI.getGenerativeModel({ model: 'gemini-embedding-2' });
 
 // Generative model: used for summaries, tags, Q&A
 const generativeModel = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
 /**
  * Generate a 768-dimensional embedding vector for given text.
- * This vector captures the semantic meaning of the text.
+ * Uses direct HTTPS to the Generative Language API — bypasses SDK issues with AQ. keys.
+ * Model: gemini-embedding-2 (confirmed available and working for this project).
+ * outputDimensionality: 768 matches the Atlas Vector Search index configuration.
  */
 const generateEmbedding = async (text) => {
   try {
-    // Truncate very long text to avoid token limits
     const truncated = text.slice(0, 8000);
-    const request = {
+    const apiKey = process.env.GEMINI_API_KEY;
+    const payload = JSON.stringify({
       content: { parts: [{ text: truncated }] },
-      outputDimensionality: 768
-    };
-    const result = await embeddingModel.embedContent(request);
+      outputDimensionality: 768,
+    });
+
+    const result = await new Promise((resolve, reject) => {
+      const options = {
+        hostname: 'generativelanguage.googleapis.com',
+        path: `/v1beta/models/gemini-embedding-2:embedContent?key=${apiKey}`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+      };
+      const req = https.request(options, (res) => {
+        let data = '';
+        res.on('data', (chunk) => { data += chunk; });
+        res.on('end', () => {
+          if (res.statusCode === 200) {
+            resolve(JSON.parse(data));
+          } else {
+            reject(new Error(`Gemini API ${res.statusCode}: ${data.slice(0, 200)}`));
+          }
+        });
+      });
+      req.on('error', reject);
+      req.write(payload);
+      req.end();
+    });
+
     return result.embedding.values; // Array of 768 floats
   } catch (error) {
     console.error('Embedding generation failed:', error.message);

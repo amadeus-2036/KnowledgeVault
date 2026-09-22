@@ -50,23 +50,28 @@ const fullTextSearch = async (query, userId, repositoryId = null) => {
  *
  * IMPORTANT: Requires "notes_semantic_index" and "documents_semantic_index" 
  * to be created in MongoDB Atlas UI (see README for setup).
+ * 
+ * The vector search index must be configured with:
+ * - numDimensions: 768  (matching text-embedding-004 with outputDimensionality: 768)
+ * - similarity: "cosine"
+ * - A filter field on "user" (ObjectId) to allow per-user scoping inside the index
  */
 const mongoose = require('mongoose');
 
 const semanticSearch = async (query, userId, repositoryId = null) => {
   const queryEmbedding = await generateEmbedding(query);
   if (!queryEmbedding || queryEmbedding.length === 0) {
-    return { notes: [], documents: [] };
+    console.warn('Semantic search: embedding generation returned empty array, falling back to full-text search.');
+    return fullTextSearch(query, userId, repositoryId);
   }
 
-  // Since Atlas Vector Search requires 'user' to be explicitly defined in the index as a filter field,
-  // omitting it from the $vectorSearch stage and filtering in $match is safer if the index wasn't configured perfectly.
-  const matchStage = { 
-    $match: { 
-      user: new mongoose.Types.ObjectId(userId),
-      ...(repositoryId ? { repository: new mongoose.Types.ObjectId(repositoryId) } : {})
-    } 
+  // Build the filter for Atlas $vectorSearch — user must be listed as a filter field in the index
+  const vectorFilter = {
+    user: { $eq: new mongoose.Types.ObjectId(userId) },
   };
+  if (repositoryId) {
+    vectorFilter.repository = { $eq: new mongoose.Types.ObjectId(repositoryId) };
+  }
 
   try {
     const [notes, documents] = await Promise.all([
@@ -77,15 +82,15 @@ const semanticSearch = async (query, userId, repositoryId = null) => {
             path: 'embedding',
             queryVector: queryEmbedding,
             numCandidates: 200,
-            limit: 50,
+            limit: 20,
+            filter: vectorFilter,
           },
         },
-        matchStage,
         {
           $addFields: { score: { $meta: 'vectorSearchScore' }, type: 'note' },
         },
         {
-          $limit: 5
+          $limit: 10,
         },
         {
           $lookup: { from: 'tags', localField: 'tags', foreignField: '_id', as: 'tags' },
@@ -102,15 +107,15 @@ const semanticSearch = async (query, userId, repositoryId = null) => {
             path: 'embedding',
             queryVector: queryEmbedding,
             numCandidates: 200,
-            limit: 50,
+            limit: 20,
+            filter: vectorFilter,
           },
         },
-        matchStage,
         {
           $addFields: { score: { $meta: 'vectorSearchScore' }, type: 'document' },
         },
         {
-          $limit: 5
+          $limit: 5,
         },
         {
           $lookup: { from: 'tags', localField: 'tags', foreignField: '_id', as: 'tags' },
@@ -121,9 +126,18 @@ const semanticSearch = async (query, userId, repositoryId = null) => {
       ]),
     ]);
 
+    console.log(`Semantic search results: ${notes.length} notes, ${documents.length} documents`);
     return { notes, documents };
   } catch (error) {
-    console.warn('Semantic search failed (likely missing vector index). Falling back to full-text search.', error.message);
+    // Surface the full error so it's visible in Render logs for debugging
+    console.error('❌ Semantic search failed. Details:', {
+      message: error.message,
+      code: error.code,
+      codeName: error.codeName,
+    });
+    console.warn('⚠️  Falling back to full-text search. Ensure Atlas Vector Search indexes exist:');
+    console.warn('   - notes_semantic_index on collection "notes" (path: embedding, numDimensions: 768)');
+    console.warn('   - documents_semantic_index on collection "documents" (path: embedding, numDimensions: 768)');
     return fullTextSearch(query, userId, repositoryId);
   }
 };
