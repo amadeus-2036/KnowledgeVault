@@ -1,6 +1,6 @@
 // src/controllers/search.controller.js
 // Handles hybrid search (full-text + semantic) and Ask My Vault.
-const { fullTextSearch, semanticSearch } = require('../services/search.service');
+const { fullTextSearch, semanticSearch, semanticChunkSearch } = require('../services/search.service');
 const { askWithContext, generateInsights } = require('../services/ai.service');
 const Note = require('../models/Note.model');
 const Document = require('../models/Document.model');
@@ -34,7 +34,34 @@ const askVault = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'Question is required');
   }
 
-  // Step 1 + 2: Retrieve semantically similar content
+  // First use precise, chunk-level context. Existing resource retrieval remains
+  // a fallback while older resources are not yet chunk-indexed.
+  const chunks = await semanticChunkSearch(question, req.user._id, repository);
+  if (chunks.length > 0) {
+    const contextChunks = chunks.map((chunk) => ({
+      title: `${chunk.title} (section ${chunk.chunkIndex + 1})`,
+      content: chunk.content,
+    }));
+    const answer = await askWithContext(question, contextChunks);
+    const sources = [...new Map(chunks.map((chunk) => [
+      `${chunk.resourceType}:${chunk.resourceId}`,
+      {
+        _id: chunk.resourceId,
+        type: chunk.resourceType,
+        title: chunk.resourceType === 'note' ? chunk.title : undefined,
+        name: chunk.resourceType === 'document' ? chunk.title : undefined,
+        chunkIndex: chunk.chunkIndex,
+      },
+    ])).values()];
+
+    return res.status(200).json(new ApiResponse(200, {
+      answer,
+      sources,
+      retrievalMode: 'chunk',
+    }));
+  }
+
+  // Step 1 + 2 fallback: retrieve whole resources.
   let { notes, documents } = await semanticSearch(question, req.user._id, repository);
 
   // Fallback to fullTextSearch if vector search returns nothing (e.g. index not built)
@@ -79,6 +106,7 @@ const askVault = asyncHandler(async (req, res) => {
     new ApiResponse(200, {
       answer,
       sources: [...notes, ...documents].slice(0, 5),
+      retrievalMode: 'resource',
     })
   );
 });

@@ -14,6 +14,7 @@ const ApiError = require('../utils/ApiError');
 const ApiResponse = require('../utils/ApiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { generateEmbedding, generateSummary, generateTags } = require('../services/ai.service');
+const { indexResourceChunks, deleteResourceChunks } = require('../services/chunking.service');
 
 // In-memory lock to prevent duplicate AI requests
 const deduplicationLock = new Map();
@@ -109,6 +110,14 @@ const uploadDocument = asyncHandler(async (req, res) => {
       const extractedText = await extractText(buffer, fileType);
 
       const embedding = await generateEmbedding(extractedText);
+      await indexResourceChunks({
+        resourceId: doc._id,
+        resourceType: 'document',
+        user: doc.user,
+        repository: doc.repository,
+        title: doc.name,
+        content: extractedText,
+      });
 
       await Document.findByIdAndUpdate(doc._id, {
         extractedText,
@@ -126,6 +135,7 @@ const uploadDocument = asyncHandler(async (req, res) => {
 const deleteDocument = asyncHandler(async (req, res) => {
   const doc = await Document.findOneAndDelete({ _id: req.params.id, user: req.user._id });
   if (!doc) throw new ApiError(404, 'Document not found');
+  await deleteResourceChunks(doc._id, 'document');
 
   // Delete the actual file from disk (legacy support for old documents)
   if (doc.filePath) {

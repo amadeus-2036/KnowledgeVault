@@ -1,6 +1,7 @@
 const Repository = require('../models/Repository.model');
 const Note = require('../models/Note.model');
 const Document = require('../models/Document.model');
+const ResourceChunk = require('../models/ResourceChunk.model');
 
 /**
  * @desc    Get all repositories for the logged-in user
@@ -112,6 +113,7 @@ const deleteRepository = async (req, res, next) => {
     // Disassociate notes and documents
     await Note.updateMany({ repository: repository._id }, { repository: null });
     await Document.updateMany({ repository: repository._id }, { repository: null });
+    await ResourceChunk.updateMany({ repository: repository._id }, { repository: null });
 
     res.status(200).json({ success: true, data: {} });
   } catch (error) {

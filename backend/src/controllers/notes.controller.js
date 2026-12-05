@@ -12,6 +12,7 @@ const ApiError = require('../utils/ApiError');
 const ApiResponse = require('../utils/ApiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { generateEmbedding, generateSummary, generateTags } = require('../services/ai.service');
+const { indexResourceChunks, deleteResourceChunks } = require('../services/chunking.service');
 
 // In-memory lock to prevent duplicate AI requests
 const deduplicationLock = new Map();
@@ -104,6 +105,14 @@ const createNote = asyncHandler(async (req, res) => {
       const embedding = await generateEmbedding(`${title}\n\n${content}`);
 
       await Note.findByIdAndUpdate(note._id, { embedding });
+      await indexResourceChunks({
+        resourceId: note._id,
+        resourceType: 'note',
+        user: note.user,
+        repository: note.repository,
+        title,
+        content,
+      });
     } catch (err) {
       console.error('Background AI processing for note failed:', err.message);
     }
@@ -134,6 +143,14 @@ const updateNote = asyncHandler(async (req, res) => {
           `${updated.title}\n\n${updated.content}`
         );
         await Note.findByIdAndUpdate(updated._id, { embedding });
+        await indexResourceChunks({
+          resourceId: updated._id,
+          resourceType: 'note',
+          user: updated.user,
+          repository: updated.repository,
+          title: updated.title,
+          content: updated.content,
+        });
       } catch (err) {
         console.error('Embedding update failed:', err.message);
       }
@@ -150,6 +167,7 @@ const deleteNote = asyncHandler(async (req, res) => {
     user: req.user._id,
   });
   if (!note) throw new ApiError(404, 'Note not found');
+  await deleteResourceChunks(note._id, 'note');
   res.status(200).json(new ApiResponse(200, null, 'Note deleted'));
 });
 

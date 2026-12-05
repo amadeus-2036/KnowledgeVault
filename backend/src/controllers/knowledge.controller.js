@@ -2,6 +2,7 @@ const Document = require('../models/Document.model');
 const Note = require('../models/Note.model'); // Depending on how we save URLs, we can save them as Documents or Notes. Let's save them as Documents with specific fileTypes since they have sourceUrl etc. Wait, Document doesn't have sourceUrl. I will save them as Notes or Documents. Since Document model doesn't have sourceUrl schema yet, wait I should update the models or use Note.
 const { extractFromUrl } = require('../services/ingestion.service');
 const { generateEmbedding, generateSummary, generateTags } = require('../services/ai.service');
+const { indexResourceChunks } = require('../services/chunking.service');
 const Tag = require('../models/Tag.model');
 const ApiResponse = require('../utils/ApiResponse');
 const asyncHandler = require('../utils/asyncHandler');
@@ -60,6 +61,15 @@ const ingestUrl = asyncHandler(async (req, res) => {
   setImmediate(async () => {
     try {
       const embedding = await generateEmbedding(`${note.title}\n\n${content}`);
+
+      await indexResourceChunks({
+        resourceId: note._id,
+        resourceType: 'note',
+        user: note.user,
+        repository: note.repository,
+        title: note.title,
+        content: initialContent,
+      });
 
       // Always add the type as a tag
       const typeTagId = await upsertTags([type], req.user._id);

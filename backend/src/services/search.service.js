@@ -8,6 +8,7 @@
 
 const Note = require('../models/Note.model');
 const Document = require('../models/Document.model');
+const ResourceChunk = require('../models/ResourceChunk.model');
 const { generateEmbedding } = require('./ai.service');
 
 /**
@@ -142,4 +143,44 @@ const semanticSearch = async (query, userId, repositoryId = null) => {
   }
 };
 
-module.exports = { fullTextSearch, semanticSearch };
+// Chunk-level semantic retrieval for RAG. It returns relevant sections rather
+// than full resources, so the LLM receives precise context.
+const semanticChunkSearch = async (query, userId, repositoryId = null) => {
+  const queryEmbedding = await generateEmbedding(query);
+  if (!queryEmbedding || queryEmbedding.length === 0) return [];
+
+  const filter = { user: { $eq: new mongoose.Types.ObjectId(userId) } };
+  if (repositoryId) filter.repository = { $eq: new mongoose.Types.ObjectId(repositoryId) };
+
+  try {
+    return await ResourceChunk.aggregate([
+      {
+        $vectorSearch: {
+          index: 'resource_chunks_semantic_index',
+          path: 'embedding',
+          queryVector: queryEmbedding,
+          numCandidates: 200,
+          limit: 12,
+          filter,
+        },
+      },
+      { $addFields: { score: { $meta: 'vectorSearchScore' } } },
+      { $limit: 6 },
+      {
+        $project: {
+          title: 1,
+          content: 1,
+          resourceId: 1,
+          resourceType: 1,
+          chunkIndex: 1,
+          score: 1,
+        },
+      },
+    ]);
+  } catch (error) {
+    console.error('Chunk-level semantic retrieval failed:', error.message);
+    return [];
+  }
+};
+
+module.exports = { fullTextSearch, semanticSearch, semanticChunkSearch };
