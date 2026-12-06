@@ -232,7 +232,9 @@ ui.saveBtn.addEventListener('click', async () => {
       func: () => document.body.innerText
     });
     if (result && result.result) {
-      payload.clientContent = result.result;
+      // Keep the API request bounded while preserving enough page text for a
+      // reliable fallback when a source API is unavailable or rate-limited.
+      payload.clientContent = result.result.slice(0, 500000);
       payload.clientTitle = currentTab.title;
     }
   } catch (e) {
@@ -255,7 +257,7 @@ ui.saveBtn.addEventListener('click', async () => {
     });
     
     if (res.status === 401) return logout();
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'Save failed');
     
     // Show success view

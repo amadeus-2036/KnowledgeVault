@@ -1,7 +1,7 @@
 // src/controllers/search.controller.js
 // Handles hybrid search (full-text + semantic) and Ask My Vault.
 const { fullTextSearch, semanticSearch, semanticChunkSearch } = require('../services/search.service');
-const { askWithContext, generateInsights } = require('../services/ai.service');
+const { askWithContext, generateInsights, generateEmbedding } = require('../services/ai.service');
 const Note = require('../models/Note.model');
 const Document = require('../models/Document.model');
 const ApiError = require('../utils/ApiError');
@@ -36,13 +36,23 @@ const askVault = asyncHandler(async (req, res) => {
 
   // First use precise, chunk-level context. Existing resource retrieval remains
   // a fallback while older resources are not yet chunk-indexed.
-  const chunks = await semanticChunkSearch(question, req.user._id, repository);
+  // Generate the question vector once. The old implementation could make a
+  // second provider call when chunk retrieval fell back to resource retrieval.
+  const queryEmbedding = await generateEmbedding(question);
+  const chunks = queryEmbedding.length > 0
+    ? await semanticChunkSearch(question, req.user._id, repository, queryEmbedding)
+    : [];
   if (chunks.length > 0) {
     const contextChunks = chunks.map((chunk) => ({
       title: `${chunk.title} (section ${chunk.chunkIndex + 1})`,
       content: chunk.content,
     }));
-    const answer = await askWithContext(question, contextChunks);
+    let answer;
+    try {
+      answer = await askWithContext(question, contextChunks);
+    } catch (error) {
+      throw new ApiError(503, 'AI answer generation is temporarily unavailable. Please try again shortly.');
+    }
     const sources = [...new Map(chunks.map((chunk) => [
       `${chunk.resourceType}:${chunk.resourceId}`,
       {
@@ -62,7 +72,11 @@ const askVault = asyncHandler(async (req, res) => {
   }
 
   // Step 1 + 2 fallback: retrieve whole resources.
-  let { notes, documents } = await semanticSearch(question, req.user._id, repository);
+  let notes = [];
+  let documents = [];
+  if (queryEmbedding.length > 0) {
+    ({ notes, documents } = await semanticSearch(question, req.user._id, repository, queryEmbedding));
+  }
 
   // Fallback to fullTextSearch if vector search returns nothing (e.g. index not built)
   if (notes.length === 0 && documents.length === 0) {
@@ -100,7 +114,12 @@ const askVault = asyncHandler(async (req, res) => {
   }
 
   // Step 3 + 4: Generate answer with context
-  const answer = await askWithContext(question, contextChunks);
+  let answer;
+  try {
+    answer = await askWithContext(question, contextChunks);
+  } catch (error) {
+    throw new ApiError(503, 'AI answer generation is temporarily unavailable. Please try again shortly.');
+  }
 
   res.status(200).json(
     new ApiResponse(200, {

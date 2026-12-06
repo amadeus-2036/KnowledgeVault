@@ -59,8 +59,8 @@ const fullTextSearch = async (query, userId, repositoryId = null) => {
  */
 const mongoose = require('mongoose');
 
-const semanticSearch = async (query, userId, repositoryId = null) => {
-  const queryEmbedding = await generateEmbedding(query);
+const semanticSearch = async (query, userId, repositoryId = null, existingQueryEmbedding = null) => {
+  const queryEmbedding = existingQueryEmbedding || await generateEmbedding(query);
   if (!queryEmbedding || queryEmbedding.length === 0) {
     console.warn('Semantic search: embedding generation returned empty array, falling back to full-text search.');
     return fullTextSearch(query, userId, repositoryId);
@@ -145,8 +145,8 @@ const semanticSearch = async (query, userId, repositoryId = null) => {
 
 // Chunk-level semantic retrieval for RAG. It returns relevant sections rather
 // than full resources, so the LLM receives precise context.
-const semanticChunkSearch = async (query, userId, repositoryId = null) => {
-  const queryEmbedding = await generateEmbedding(query);
+const semanticChunkSearch = async (query, userId, repositoryId = null, existingQueryEmbedding = null) => {
+  const queryEmbedding = existingQueryEmbedding || await generateEmbedding(query);
   if (!queryEmbedding || queryEmbedding.length === 0) return [];
 
   const filter = { user: { $eq: new mongoose.Types.ObjectId(userId) } };

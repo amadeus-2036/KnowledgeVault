@@ -86,10 +86,10 @@ export default function AskVault() {
         { role: 'assistant', content: answer, sources },
       ]);
     },
-    onError: () => {
+    onError: (error) => {
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: 'Sorry, something went wrong. Please try again.', sources: [] },
+        { role: 'assistant', content: error.response?.data?.message || 'Sorry, something went wrong. Please try again.', sources: [] },
       ]);
     },
   });

@@ -42,19 +42,29 @@ const extractYouTube = async (url) => {
  */
 const extractGitHub = async (url) => {
   try {
-    // url format: https://github.com/owner/repo
-    const parts = url.replace(/\/$/, '').split('/');
-    const repo = parts.pop();
-    const owner = parts.pop();
+    // Supports repository roots as well as /tree, /blob, and trailing-slash URLs.
+    const parsedUrl = new URL(url);
+    const [owner, repo] = parsedUrl.pathname.split('/').filter(Boolean);
 
     if (!owner || !repo) throw new Error('Invalid GitHub URL');
 
     const apiUrl = `https://api.github.com/repos/${owner}/${repo}/readme`;
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'KnowledgeVault/1.0',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    // Optional token raises GitHub's low unauthenticated rate limit. Public
+    // repositories continue to work without one.
+    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+
     const { data } = await axios.get(apiUrl, {
-      headers: { 'Accept': 'application/vnd.github.v3+json' }
+      headers,
+      timeout: 15000,
     });
 
-    const content = Buffer.from(data.content, 'base64').toString('utf-8');
+    const content = Buffer.from((data.content || '').replace(/\n/g, ''), 'base64').toString('utf-8').trim();
+    if (!content) throw new Error('GitHub README is empty');
 
     return {
       title: `${owner}/${repo} README`,
@@ -63,7 +73,10 @@ const extractGitHub = async (url) => {
       sourceUrl: url
     };
   } catch (error) {
-    throw new Error('Failed to extract GitHub repository README.');
+    const status = error.response?.status;
+    if (status === 404) throw new Error('GitHub README was not found. The repository may be private or have no README.');
+    if (status === 403 || status === 429) throw new Error('GitHub API rate limit reached. Add GITHUB_TOKEN to the backend environment and try again.');
+    throw new Error(`Failed to extract GitHub repository README${status ? ` (GitHub ${status})` : ''}.`);
   }
 };
 

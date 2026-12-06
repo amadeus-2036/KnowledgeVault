@@ -5,6 +5,7 @@ const { generateEmbedding, generateSummary, generateTags } = require('../service
 const { indexResourceChunks } = require('../services/chunking.service');
 const Tag = require('../models/Tag.model');
 const ApiResponse = require('../utils/ApiResponse');
+const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 
 // Helper: upsert tags
@@ -31,17 +32,32 @@ const ingestUrl = asyncHandler(async (req, res) => {
 
   let title = clientTitle || 'Untitled Article';
   let content = clientContent || '';
-  let type = 'article';
+  let type = url.includes('github.com/') ? 'github'
+    : (url.includes('youtube.com/') || url.includes('youtu.be/')) ? 'youtube'
+      : 'article';
   let sourceUrl = url;
 
   // Use backend scraping only if it's youtube/github, or if the extension didn't send rendered text
   if (url.includes('youtube.com/') || url.includes('youtu.be/') || url.includes('github.com/') || !clientContent) {
-    const extracted = await extractFromUrl(url);
-    title = extracted.title;
-    content = extracted.content;
-    type = extracted.type;
-    sourceUrl = extracted.sourceUrl;
+    try {
+      const extracted = await extractFromUrl(url);
+      title = extracted.title;
+      content = extracted.content;
+      type = extracted.type;
+      sourceUrl = extracted.sourceUrl;
+    } catch (error) {
+      // The browser extension has already captured rendered page text. Use it
+      // as a fallback when GitHub blocks/rate-limits the backend API request.
+      if (clientContent?.trim()) {
+        console.warn(`URL extraction failed; using client-captured content: ${error.message}`);
+        content = clientContent;
+      } else {
+        throw new ApiError(422, error.message);
+      }
+    }
   }
+
+  if (!content.trim()) throw new ApiError(422, 'No readable content was found at this URL.');
 
   // Initialize content with sourceUrl and extracted raw text
   const initialContent = `${sourceUrl}\n\n${content}`;

@@ -165,9 +165,25 @@ Tags:`;
  */
 const askWithContext = async (question, contextChunks) => {
   try {
-    const contextText = contextChunks
-      .map((chunk, i) => `[Source ${i + 1}: ${chunk.title}]\n${(chunk.content || '').slice(0, 40000)}`)
-      .join('\n\n---\n\n');
+    // Keep fallback whole-resource RAG within a predictable prompt budget.
+    // Chunk-level RAG naturally stays well below this limit.
+    const MAX_CONTEXT_CHARS = 24000;
+    const MAX_CHARS_PER_SOURCE = 6000;
+    let remaining = MAX_CONTEXT_CHARS;
+    const sections = [];
+
+    for (let i = 0; i < contextChunks.length && remaining > 0; i += 1) {
+      const chunk = contextChunks[i];
+      const prefix = `[Source ${i + 1}: ${chunk.title}]\n`;
+      const availableContent = Math.max(0, remaining - prefix.length);
+      const content = (chunk.content || '').slice(0, Math.min(MAX_CHARS_PER_SOURCE, availableContent));
+      if (!content) continue;
+      const section = `${prefix}${content}`;
+      sections.push(section);
+      remaining -= section.length + 7; // separator length
+    }
+
+    const contextText = sections.join('\n\n---\n\n');
 
     const prompt = `You are a helpful AI assistant for a personal knowledge vault.
 Answer the user's question based ONLY on the provided context.
