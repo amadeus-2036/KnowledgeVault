@@ -22,7 +22,14 @@ const splitIntoChunks = (text, chunkSize = DEFAULT_CHUNK_SIZE, overlap = DEFAULT
     const chunk = normalized.slice(start, end).trim();
     if (chunk) chunks.push(chunk);
     if (end >= normalized.length) break;
-    start = Math.max(end - overlap, start + 1);
+
+    // Preserve overlap without starting the next chunk halfway through a word.
+    let nextStart = Math.max(end - overlap, start + 1);
+    if (normalized[nextStart] !== ' ') {
+      const nextSpace = normalized.indexOf(' ', nextStart);
+      if (nextSpace !== -1) nextStart = nextSpace + 1;
+    }
+    start = nextStart;
   }
   return chunks;
 };
